@@ -1,0 +1,137 @@
+---
+title: "Introduction to the mars Package"
+author: "Your Name"
+date: "`r Sys.Date()`"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Introduction to the mars Package}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>"
+)
+```
+
+## 1. Introduction
+
+Multivariate Adaptive Regression Splines (MARS) is a flexible nonparametric
+regression method introduced by Jerome H. Friedman (1991). MARS automatically
+models nonlinearities and interactions between variables by building piecewise
+linear basis functions.
+
+Use MARS when:
+
+- The relationship between predictors and response is nonlinear
+- You want an interpretable model that captures interactions
+- You need a data-driven method for selecting knots and variable interactions
+
+## 2. The Algorithm
+
+MARS proceeds in two phases:
+
+### Forward Pass
+
+Starting from a constant (intercept-only) model, MARS iteratively adds pairs
+of basis functions that most reduce the lack-of-fit criterion. Each basis
+function is a hinge function of the form:
+
+$$h(x, s, t) = \max(s \cdot (x - t), 0)$$
+
+where $s \in \{+1, -1\}$ is the sign and $t$ is the knot value. Basis functions
+are added in reflected pairs: for every $(s=+1, t)$ there is a matching $(s=-1, t)$.
+
+New basis functions can also be products of existing basis functions with new
+hinge functions, allowing interactions between variables.
+
+### Backward Pass
+
+After the forward pass builds a potentially overfit model, the backward pass
+prunes basis functions one at a time. At each step, the function whose removal
+results in the smallest increase in GCV is deleted. The model with the overall
+lowest GCV is selected.
+
+### GCV Criterion
+
+The Generalized Cross-Validation criterion is:
+
+$$\text{GCV} = \frac{\text{RSS}/N}{(1 - \tilde{C}/N)^2}$$
+
+where $\tilde{C}$ is the effective number of parameters, accounting for a
+penalty $d$ per knot selected.
+
+## 3. Basic Usage
+
+```{r basic-usage}
+library(mars)
+data(ozonel)
+
+m <- mars(O3 ~ ., data = ozonel, control = mars.control(Mmax = 6, d = 3))
+```
+
+The `mars.control()` function sets tuning parameters:
+
+- `Mmax`: maximum number of basis functions (must be even, >= 2)
+- `d`: GCV penalty parameter (default 3)
+- `trace`: print algorithm progress (default FALSE)
+
+## 4. Interpreting Output
+
+### Print
+
+```{r print}
+print(m)
+```
+
+### Summary
+
+The `summary()` method displays the retained basis functions and their structure,
+followed by the standard linear model summary:
+
+```{r summary}
+summary(m)
+```
+
+The "Basis functions" section shows which variables, signs, and knots define
+each retained basis function. Multi-component basis functions represent
+interactions.
+
+## 5. Visualizing the Model
+
+```{r plot, fig.width=8, fig.height=4}
+plot(m)
+```
+
+Single-variable basis functions are shown as 2D line plots (the hinge shape),
+while two-variable interactions are shown as 3D perspective plots.
+
+## 6. Predictions
+
+```{r predict}
+preds <- predict(m, ozonel)
+head(preds)
+```
+
+Predictions on new data are computed by evaluating the retained basis functions
+at the new predictor values and applying the estimated coefficients.
+
+## 7. The ozonel Example
+
+The `ozonel` dataset contains 330 daily observations of ozone concentration and
+9 meteorological predictors from Los Angeles. This is the standard example
+dataset for demonstrating MARS.
+
+```{r ozonel-example}
+m2 <- mars(O3 ~ ., data = ozonel, control = list(Mmax = 6, d = 10))
+summary(m2)
+```
+
+## 8. References
+
+- Friedman, J.H. (1991). Multivariate adaptive regression splines.
+  *The Annals of Statistics*, 19(1):1-67.
+- Hastie, T., Tibshirani, R., and Friedman, J. (2009).
+  *The Elements of Statistical Learning*, 2nd edition. Chapter 9.4.

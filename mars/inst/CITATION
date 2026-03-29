@@ -1,0 +1,10 @@
+bibentry(
+  bibtype  = "Article",
+  title    = "Multivariate Adaptive Regression Splines",
+  author   = person("Jerome H.", "Friedman"),
+  journal  = "The Annals of Statistics",
+  year     = "1991",
+  volume   = "19",
+  number   = "1",
+  pages    = "1--67"
+)
