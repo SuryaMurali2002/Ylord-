@@ -1,6 +1,6 @@
 ---
 title: "Introduction to the mars Package"
-author: "Your Name"
+author: "Yousuf Rasool Naroo"
 date: "`r Sys.Date()`"
 output: rmarkdown::html_vignette
 vignette: >

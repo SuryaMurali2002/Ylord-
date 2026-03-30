@@ -1,0 +1,172 @@
+---
+title: "Forward stepwise selection (fwd_stepwise)"
+author: "Yousuf Rasool Naroo"
+date: "`r Sys.Date()`"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Forward stepwise selection (fwd_stepwise)}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>"
+)
+```
+
+## Purpose
+
+The **forward pass** grows the MARS model by repeatedly adding **one pair** of basis functions at a time. Each pair corresponds to a reflected hinge on some predictor, possibly multiplied into an **existing** basis function to build products (interactions). The implementation lives in `fwd_stepwise()` in the **mars** package source file `R/mars.R`.
+
+This vignette explains **what each part of the code does** and how it connects to Friedman's MARS forward algorithm.
+
+## Inputs and outputs
+
+`fwd_stepwise()` is called from `mars()` after the response `y` and predictor matrix `X` are extracted from the formula.
+
+| Argument | Meaning |
+|----------|---------|
+| `y` | Response vector, length `N`. |
+| `B` | Starting basis matrix, `N × 1`, first column all ones (intercept). |
+| `Bfuncs` | List of length 1: `Bfuncs[[1]] = NULL` (intercept has no hinge rows). |
+| `X` | `N × p` matrix of predictors (no intercept column). |
+| `control` | A validated `mars.control` object: `Mmax`, `d`, `trace`. |
+
+**Return value:** a list with:
+
+- `B`: full basis matrix after the forward pass (`N` rows, `1 + Mmax` columns when the loop finishes: intercept plus `Mmax` non-intercept bases, added in pairs).
+- `Bfuncs`: list of length `ncol(B)`; `Bfuncs[[j]]` is `NULL` for the intercept, or a matrix with columns `s`, `v`, `t` describing each hinge factor in basis column `j`.
+
+The stopping rule in this implementation is: keep adding pairs until **`ncol(B) == Mmax + 1`** (intercept + `Mmax` basis columns). Equivalently, the loop runs while `Nb < control$Mmax + 1` where `Nb <- ncol(B)`.
+
+## Building blocks used inside `fwd_stepwise`
+
+### Hinge function `h()`
+
+For a single predictor value `x`, sign `s ∈ {+1,-1}`, and knot `t`:
+
+\[
+h(x,s,t) = \max(s(x-t), 0).
+\]
+
+In R, `h()` uses `pmax(s * (x - t), 0)` element-wise. The **pair** \((s=+1,t)\) and \((s=-1,t)\) are the two reflected hinges at the same knot.
+
+### GCV for comparing candidates
+
+Each candidate enlarged model uses `gcv(y, B_new, d)`:
+
+1. Fit `lm(y ~ B_new - 1)` (no extra intercept; column 1 of `B` is the model intercept).
+2. `RSS` = sum of squared residuals.
+3. With `M = ncol(B_new)`, effective complexity penalty:
+   \[
+   \tilde{C} = (M + 1) + d \cdot \frac{M - 1}{2}.
+   \]
+4. \(\mathrm{GCV} = \frac{\mathrm{RSS}/N}{(1 - \tilde{C}/N)^2}\).
+
+Smaller GCV is better. **Ties:** the code uses strict inequality `lof < lof_best`, so the **first** minimizing candidate encountered wins.
+
+## Outer loop: current size of the basis
+
+The variable `Nb` is the current number of columns of `B`. Initially `Nb = 1` (intercept only).
+
+```r
+while (Nb < control$Mmax + 1) {
+  ...
+  Nb <- Nb + 2
+}
+```
+
+Each iteration **adds two columns** to `B`, so `Nb` increases by 2. When `Nb` reaches `Mmax + 1`, the forward pass stops.
+
+If `control$trace` is `TRUE`, the code prints `M Nb` at the start of each iteration. Here `Nb` is the number of basis columns **before** new pairs are added in that iteration (the trace label is tied to that count).
+
+## Inner structure of one iteration
+
+### 1. Best candidate trackers
+
+```r
+lof_best <- Inf
+m_best <- NULL
+v_best <- NULL
+t_best <- NULL
+```
+
+These hold the best GCV so far and the index `m` of the parent basis column, the variable `v`, and knot `t_val` for the winning pair.
+
+### 2. Loop over existing basis columns `m = 1, …, Nb`
+
+For each existing column `m`, the algorithm decides which **predictors** may receive a new hinge **multiplied into** `B[,m]`.
+
+- If `Bfuncs[[m]]` is `NULL` (intercept), **every** predictor `1:p` is allowed: `svars <- 1:p`.
+- Otherwise, **exclude** any variable that already appears in that basis function's hinge product (so each variable appears at most once in a given product):
+  ```r
+  svars <- setdiff(1:p, Bfuncs[[m]][, "v"])
+  ```
+
+This matches the MARS rule: new hinges attach to an existing basis function without duplicating a variable already in that product.
+
+### 3. For each eligible variable `v`: candidate knots `tt`
+
+```r
+tt <- sort(unique(X[B[, m] > 0, v]))
+```
+
+Only observations where the **current** basis entry `B[,m]` is **strictly positive** contribute knot values for variable `v`. Where `B[,m] == 0`, multiplying by a new hinge would not change the column (the product stays zero), so those `X[,v]` values are not used as candidate knots for **that** parent `m`. Sorting makes the search order deterministic.
+
+### 4. For each knot `t_val`: build tentative `B_new` and evaluate GCV
+
+For each candidate:
+
+```r
+B_new <- cbind(B,
+               B[, m] * h(X[, v],  1, t_val),
+               B[, m] * h(X[, v], -1, t_val))
+lof <- gcv(y, B_new, control$d)
+```
+
+The two new columns are the parent column `B[,m]` times each reflected hinge. If `m` is 1 (intercept), this is just `h(X[,v], ±1, t_val)` — a simple hinge pair. If `m > 1`, this is a **product** basis (interaction structure).
+
+If `lof < lof_best`, update `m_best`, `v_best`, `t_best`, and `lof_best`.
+
+### 5. Append the winning pair to `B` and update `Bfuncs`
+
+After all `(m, v, t)` combinations are tried:
+
+```r
+B <- cbind(B,
+           B[, m_best] * h(X[, v_best],  1, t_best),
+           B[, m_best] * h(X[, v_best], -1, t_best))
+
+Bfuncs[[Nb + 1]] <- rbind(Bfuncs[[m_best]], c(s =  1, v = v_best, t = t_best))
+Bfuncs[[Nb + 2]] <- rbind(Bfuncs[[m_best]], c(s = -1, v = v_best, t = t_best))
+```
+
+The list entries `Bfuncs[[Nb+1]]` and `Bfuncs[[Nb+2]]` store **matrices** with one row per hinge factor in the product: the parent's rows plus one new row for the new hinge. The intercept list slot remains `NULL` only for column 1.
+
+Then `Nb <- Nb + 2` and the outer `while` continues if `Nb < Mmax + 1`.
+
+## Connection to `mars()`
+
+`mars()` calls:
+
+```r
+fwd <- fwd_stepwise(y, B_init, Bfuncs_init, X, control)
+```
+
+with `B_init` a column of ones and `Bfuncs_init <- list(NULL)`. After the forward pass, column names are set to `B1`, `B2`, … for printing and the backward pass.
+
+## Optional: inspect the forward pass with trace
+
+```{r trace-example, eval = FALSE}
+library(mars)
+data(ozonel)
+# Short run with trace — prints M, m, svars lines
+m <- mars(O3 ~ ., data = ozonel,
+          control = list(Mmax = 4L, d = 3, trace = TRUE))
+```
+
+## References
+
+Friedman, J.H. (1991). Multivariate adaptive regression splines. *The Annals of Statistics*, 19(1):1–67.

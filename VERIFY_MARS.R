@@ -2,9 +2,33 @@
 # MARS PACKAGE — FULL FEATURE CHECK (run this whole file)
 # =============================================================================
 #
-# WHO THIS IS FOR
-#   Anyone who wants to confirm the "mars" package installs and runs correctly.
-#   You do not need to edit anything below if your folder layout matches Step 1.
+# What it does (17 automated checks):
+
+# Installs the package from the local mars folder
+# Loads library(mars)
+# Checks data(ozonel) (330 rows, 10 columns, column names)
+# mars.control() defaults
+# mars.control(Mmax = 1) errors as expected
+# mars(..., control = list(...)) (plain list)
+# Odd Mmax is bumped to even (with warning)
+# Main mars() fit and c("mars", "lm") class
+# B, Bfuncs, Jstar, x_matrix, coefficients, lofstar
+# Coefficient names (B0, …)
+# print(m), summary(m)
+# predict(m, ozonel) vs predict(m) (same as fitted, length 330)
+# anova(m)
+# residuals(m), fitted(m)
+# plot(m) → writes mars_verify_plot.pdf in the working directory (no need to watch a plot window)
+# trace = TRUE (captures forward-pass trace text)
+# End of script: prints ALL CHECKS PASSED or [FAIL] with an error.
+
+# How a non-programmer can run it
+
+# RStudio: Open VERIFY_MARS.R, use Session → Set Working Directory → To Source File Location (or set WD to the folder that contains the mars folder), then Source the whole file.
+# R GUI: File → Open Script, open VERIFY_MARS.R, then Edit → Run all.
+# Path detection tries: (A) getwd()/mars, (B) already inside mars, (C) RStudio’s script path + /mars, (D) falls back to your Windows path in the file.
+
+# It was run successfully here: 17/17 passed. Running it creates mars_verify_plot.pdf in the working directory (I removed the copy from the test run to avoid leaving a stray file; the next run will recreate it).
 #
 # HOW TO RUN (pick one)
 #   • RStudio: File → Open Project / open this file → Session → Set Working

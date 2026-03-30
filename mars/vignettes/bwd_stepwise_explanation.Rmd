@@ -1,0 +1,167 @@
+---
+title: "Backward stepwise selection (bwd_stepwise)"
+author: "Yousuf Rasool Naroo"
+date: "`r Sys.Date()`"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Backward stepwise selection (bwd_stepwise)}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>"
+)
+```
+
+## Purpose
+
+The **backward pass** takes the **full** basis matrix `B` produced by the forward pass and **prunes** basis columns one at a time (never removing the intercept column 1), using the same **GCV** criterion as in the forward pass. The implementation is `bwd_stepwise()` in `R/mars.R`.
+
+This vignette explains the **variables and loops** in that function and how the **best** subset `(Jstar, lofstar)` is returned to `mars()`.
+
+## Inputs and outputs
+
+| Argument | Meaning |
+|----------|---------|
+| `y` | Response vector (same as in `mars()`). |
+| `B` | Full `N × (Mmax+1)` basis matrix from `fwd_stepwise()`. |
+| `Bfuncs` | Full list of hinge descriptors (backward pass does not modify it; pruning only picks **column indices**). |
+| `control` | Validated `mars.control` (uses `control$d` in `gcv()`). |
+
+**Return value:** a list with:
+
+- `Jstar`: integer vector of **column indices into `B`** for the chosen model, always including `1` (intercept).
+- `lofstar`: scalar GCV value of that chosen model (best GCV seen when improving over the initial full model).
+
+## GCV used in backward deletion
+
+For any candidate column subset, the code fits:
+
+```r
+gcv(y, B[, c(1, K_try), drop = FALSE], control$d)
+```
+
+So the intercept column is always included; `K_try` is a set of **non-intercept** column indices relative to the current active set.
+
+The same formula as in the forward pass applies: with `M = ncol(B_subset)`,  
+\(\tilde{C} = (M+1) + d(M-1)/2\), and \(\mathrm{GCV} = (\mathrm{RSS}/N)/(1-\tilde{C}/N)^2\).
+
+## State variables
+
+### `Jstar` (current active set)
+
+Initialized to **all** columns:
+
+```r
+Jstar <- 1:ncol(B)
+```
+
+After each outer iteration (see below), `Jstar` is replaced by the **greedy** best deletion for that model **size** — the set `c(1, b_K)` with smallest GCV among single-column removals from the current non-intercept set.
+
+### `lofstar` and `best_Jstar` (global best so far)
+
+```r
+lofstar <- gcv(y, B, control$d)
+best_Jstar <- Jstar
+```
+
+- `lofstar` starts as the GCV of the **full** forward model.
+- Whenever a proposed subset achieves a **strictly lower** GCV than the current `lofstar`, both `lofstar` and `best_Jstar` are updated.
+
+This is important: the loop **always** moves `Jstar` to the one-step optimal subset for the next smaller size, but **only** updates `best_Jstar` when that subset beats the **best GCV seen so far**. Otherwise you would return the last `Jstar` of the chain (often intercept-only), not the overall GCV winner.
+
+## Outer loop: model size index `M`
+
+```r
+for (M in ncol(B):2) {
+  ...
+}
+```
+
+`M` steps **down** from the full number of columns to `2`. It is used for:
+
+- Trace output labels (`M:K:lof`, `M:Jstar:lofstar`).
+- Structuring “at this nominal size, try deleting each non-intercept column once.”
+
+The **logical** size of the model being evaluated is `length(Jstar)` going down as deletions accumulate; the loop variable `M` mirrors the backward sequence from full down to two columns (intercept + one basis).
+
+## Inner loop over columns to delete
+
+### Active non-intercept indices `L`
+
+```r
+L <- setdiff(Jstar, 1)
+```
+
+`L` lists which **basis columns** (other than the intercept) are currently in the model.
+
+### Try deleting each `k` in `L`
+
+For each `k`:
+
+```r
+K_try <- setdiff(L, k)
+lof_k <- gcv(y, B[, c(1, K_try), drop = FALSE], control$d)
+```
+
+- `K_try` is the set of non-intercept indices **after** removing `k`.
+- The fitted matrix is `B[, c(1, K_try)]` — **always** column `1` plus the survivors. `drop = FALSE` keeps matrix structure.
+
+Pick the deletion that yields the **smallest** `lof_k`:
+
+```r
+if (lof_k < b_lof) {
+  b_lof <- lof_k
+  b_K   <- K_try
+}
+```
+
+(Ties: first improvement wins because of strict `<`.)
+
+### Trace lines
+
+If `control$trace` is `TRUE`:
+
+- `cat("L:", L, "\n")` before trying deletions.
+- For each `k`, `cat("M:K:lof", M, ":", K_try, ":", lof_k, "\n")`.
+- After the inner loop, `cat("M:Jstar:lofstar", M, ":", b_K, ":", b_lof, "\n")`.
+
+So you can read off which subset won at each stage.
+
+### Update `Jstar` and possibly the global best
+
+```r
+Jstar <- c(1, b_K)
+if (b_lof < lofstar) {
+  lofstar <- b_lof
+  best_Jstar <- Jstar
+}
+```
+
+- `Jstar` becomes the winner for **this** step (next iteration starts from this reduced set).
+- The **overall** best model is stored in `best_Jstar` / `lofstar`.
+
+## Return value
+
+```r
+list(Jstar = best_Jstar, lofstar = lofstar)
+```
+
+`mars()` then uses `Jstar` to subset `B` for the final `lm()` fit and renames the intercept column to `B0` in the coefficient vector.
+
+## Optional: trace on a small example
+
+```{r trace-example, eval = FALSE}
+library(mars)
+data(ozonel)
+m <- mars(O3 ~ ., data = ozonel,
+          control = list(Mmax = 6L, d = 10, trace = TRUE))
+# Console shows L:, M:K:lof, and M:Jstar:lofstar lines during bwd_stepwise
+```
+
+## References
+
+Friedman, J.H. (1991). Multivariate adaptive regression splines. *The Annals of Statistics*, 19(1):1–67.

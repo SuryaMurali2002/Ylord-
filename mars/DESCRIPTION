@@ -2,7 +2,7 @@ Package: mars
 Type: Package
 Title: Multivariate Adaptive Regression Splines
 Version: 0.1.0
-Authors@R: person("Your", "Name", email = "your@email.com", role = c("aut","cre"))
+Authors@R: person("Yousuf Rasool", "Naroo", email = "your@email.com", role = c("aut","cre"))
 Description: Implements Friedman's (1991) Multivariate Adaptive Regression Splines 
     (MARS) algorithm for flexible nonparametric regression modeling. Provides a 
     forward stepwise basis function selection procedure followed by backward deletion 
